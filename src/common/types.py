@@ -1,4 +1,3 @@
-"""统一数据结构（大纲 §6.1）。全项目共用，改字段先改这里。"""
 
 from __future__ import annotations
 

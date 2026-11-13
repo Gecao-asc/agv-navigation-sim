@@ -1,9 +1,3 @@
-"""几何工具（大纲 §6.1 / §11 test_geometry 的被测对象）。
-
-只做纯几何计算，不依赖地图以外的状态；坐标变换不在这里，
-只在 src/maps/grid_map.py 里（大纲 §3.1 的约定）。
-"""
-
 from __future__ import annotations
 
 import math
