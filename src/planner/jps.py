@@ -27,3 +27,39 @@ class JPSPlanner(BasePlanner):
             "再用 tests/test_jps.py 的一致性测试校验：与 A* 同图路径长度差 <= 2%，"
             "仓库图扩展节点 <= A*。"
         )
+
+def _has_forced_neighbour(grid:GridMap, coordinate:tuple, dir:tuple):
+    (r,c) = coordinate
+    (dr,dc) = dir
+    if dr == 0:
+        for s in {-1, 1}:
+            if grid.is_free(r+s, c, inflated=True) and not grid.is_free(r+s, c-dc, inflated=True):
+                return True
+    if dc == 0:
+        for s in {-1, 1}:
+            if grid.is_free(r, c+s, inflated=True) and not grid.is_free(r-dr, c+s, inflated=True):
+                return True
+    return False
+
+def jump(grid:GridMap, current:tuple, dr, dc, goal_rc:tuple):
+    cur = current
+    while True:
+        nxt = (cur[0]+dr, cur[1]+dc)
+        if not grid.is_free(*nxt, inflated=True):
+           return None
+        if dr != 0 and dc != 0: # 只有对角步才需要查
+           if not grid.is_free(cur[0] + dr, cur[1], inflated=True) or not grid.is_free(cur[0], cur[1] + dc, inflated=True):
+              return None
+        cur = nxt
+        if cur == goal_rc:
+           return cur
+
+        if dr == 0 or dc == 0:
+            if _has_forced_neighbour(grid, cur, (dr, dc)):
+               return cur
+        else:
+            if jump(grid, cur, dr, 0, goal_rc) is not None:
+               return cur
+            if jump(grid, cur, 0, dc, goal_rc) is not None:
+               return cur
+            
