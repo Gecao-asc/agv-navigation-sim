@@ -13,20 +13,108 @@
 D5 未调通的止损方案：降级为双向 A*（大纲 §12），其余计划不变。
 """
 
+
 from __future__ import annotations
 
 from src.common.types import PlanResult, Pose
 from src.maps.grid_map import GridMap
 from src.planner.base import BasePlanner
+from src.planner.astar import *
 
+import time
+import heapq
+import math
+
+
+def _sign( v: int) -> int:
+      if v > 0:
+        return 1
+      if v < 0:
+        return -1
+      return 0
 
 class JPSPlanner(BasePlanner):
+
+
+    def _pruned_directions(self, grid:GridMap, x:tuple, parent:tuple):
+        if parent is None:
+            return [(1,0),(1,1),(0,1),(-1,0),(-1,1),(-1,-1),(1,-1),(0,-1)]
+        r1, c1 = x
+        r2, c2 = parent
+        dr = _sign(r1 - r2)
+        dc = _sign(c1 - c2)   
+        d = (dr, dc)
+
+        if dr == 0 or dc ==0:
+            dir = [d]
+            for fn in _forced_neighbour_cells(grid, x, d):
+                dir += [(fn[0]-x[0],fn[1]-x[1]),(fn[0]-x[0]+d[0],fn[1]-x[1]+d[1])]
+            return dir
+        else:
+            return [d, (dr,0), (0,dc)]
+
+
+
     def plan(self, grid: GridMap, start: Pose, goal: Pose) -> PlanResult:
-        raise NotImplementedError(
-            "TODO (D4–D5)：实现 JPS。先写 jump() 与 forced neighbour 判定，"
-            "再用 tests/test_jps.py 的一致性测试校验：与 A* 同图路径长度差 <= 2%，"
-            "仓库图扩展节点 <= A*。"
-        )
+        t0 = time.perf_counter()
+        start_rc = grid.world_to_grid(start.x, start.y)   # (2.0, 10.0) → (40, 8)
+        goal_rc = grid.world_to_grid(goal.x, goal.y)      # (23.0, 10.0) → (40, 92)
+        if not grid.is_free(*start_rc, inflated=True):
+            return PlanResult(success=False, failure_reason="start_blocked",
+                                  planning_time_ms=(time.perf_counter() - t0) * 1000.0)
+        if not grid.is_free(*goal_rc, inflated=True):
+            return PlanResult(success=False, failure_reason="goal_blocked",
+                                  planning_time_ms=(time.perf_counter() - t0) * 1000.0)
+        if start_rc == goal_rc:
+            return PlanResult(success=True, path = [grid.grid_to_world(*start_rc)],
+                                  planning_time_ms=(time.perf_counter() - t0) * 1000.0,
+                                  path_length_m=0.0)
+        came_from = {start_rc: None}
+        g_score = {start_rc: 0.0}
+        counter = 0
+        open_list = [(Octile_Distance(*start_rc, *goal_rc), counter, *start_rc)]
+        expanded = 0
+        found = False
+        while open_list:
+            f, _, r, c = heapq.heappop(open_list)
+            expanded += 1
+        
+            if (r,c) == goal_rc:
+                found = True
+                break
+                   
+            for (dr, dc) in self._pruned_directions(grid, (r,c), came_from[(r,c)]):
+                y = jump(grid, (r,c), dr, dc, goal_rc)
+                if y is None:
+                    continue
+                new_g = g_score[(r,c)] + Octile_Distance(r,c,*y)
+                if y not in g_score or new_g < g_score[y]:
+                    g_score[y] = new_g
+                    came_from[y] = (r, c)
+                    counter += 1
+                    heapq.heappush(open_list, (new_g + Octile_Distance(*y, *goal_rc), counter, *y))
+        if not found:
+            return PlanResult(success=False, failure_reason="no_path",
+                              expanded_nodes=expanded, planning_time_ms=(time.perf_counter() - t0) * 1000.0,)
+        
+        jump_point, cur = [], goal_rc
+        while cur is not None:
+            jump_point.append(cur)
+            cur = came_from.get(cur)
+        jump_point.reverse()
+        world_path = [grid.grid_to_world(r, c) for (r, c) in jump_point]
+
+        total_cells = 0.0
+        for (r1, c1), (r2, c2) in zip(jump_point, jump_point[1:]):
+           dr = abs(r2 - r1)
+           dc = abs(c2 - c1)
+           total_cells += max(dr, dc) + (math.sqrt(2) - 1.0) * min(dr, dc)
+        path_length_m = total_cells * grid.resolution
+
+        return PlanResult(success=True, path=world_path,
+                  expanded_nodes=expanded,
+                  planning_time_ms=(time.perf_counter() - t0) * 1000.0,
+                  path_length_m=path_length_m)
 
 def _has_forced_neighbour(grid:GridMap, coordinate:tuple, dir:tuple):
     (r,c) = coordinate
@@ -40,6 +128,22 @@ def _has_forced_neighbour(grid:GridMap, coordinate:tuple, dir:tuple):
             if grid.is_free(r, c+s, inflated=True) and not grid.is_free(r-dr, c+s, inflated=True):
                 return True
     return False
+
+def _forced_neighbour_cells(grid:GridMap, x:tuple, d:tuple):
+    (r,c) = x
+    (dr,dc) = d
+    result = []
+    if dr == 0:
+        for s in {-1, 1}:
+            if grid.is_free(r+s, c, inflated=True) and not grid.is_free(r+s, c-dc, inflated=True):
+                result += [(r+s, c)]
+    if dc == 0:
+        for s in {-1, 1}:
+            if grid.is_free(r, c+s, inflated=True) and not grid.is_free(r-dr, c+s, inflated=True):
+                result += [(r, c+s)]
+    return result
+
+   
 
 def jump(grid:GridMap, current:tuple, dr, dc, goal_rc:tuple):
     cur = current
