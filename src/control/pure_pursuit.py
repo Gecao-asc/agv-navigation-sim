@@ -6,7 +6,36 @@
 """
 
 from __future__ import annotations
+from src.common.types import Pose
+from src.common.geometry import normalize_angle
+
+import math
+
+def pure_pursuit_control(pose:Pose, path:list[tuple[float,float]], v_current, v_max = 1.0, omega_max = 1.5, k = 0.8, 
+                         ld_min = 0.4, ld_max = 1.2):
+    Ld = max(ld_min, min(ld_max, k * v_current))
+    d_com = math.inf
+    length = len(path)
+    for i in range(0,length):
+        d = math.hypot(path[i][0] - pose.x, path[i][1] - pose.y)
+        if d < d_com:
+            nearest = i
+            d_com = d
+    flag = False
+    for i in range(nearest,length):
+        if math.hypot(path[i][0] - pose.x, path[i][1] - pose.y) >= Ld:
+            pursuit_point = path[i]
+            flag = True
+            break
+    if not flag:
+        pursuit_point = path[length-1]
+    tx, ty = pursuit_point    # 追踪点先解包成两个数
+    alpha = normalize_angle(math.atan2(ty - pose.y, tx - pose.x) - pose.theta)
+    omega = 2 * v_current * math.sin(alpha) / Ld
+    omega = max(-omega_max, min(omega_max, omega))
+    v = v_max * (1 - 0.5 * abs(omega) / omega_max)
+    v = max(0.2, v)
+    return (v, omega)
 
 
-def pure_pursuit_control(*args, **kwargs):
-    raise NotImplementedError("TODO (D7)：实现 Pure Pursuit，前视距离随速度自适应。")
+    

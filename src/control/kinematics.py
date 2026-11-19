@@ -7,6 +7,15 @@ y' = y + v·sin(θ)·dt
 
 from __future__ import annotations
 
+from src.common.types import Pose
+from src.common.geometry import normalize_angle
 
-def update_pose(*args, **kwargs):
-    raise NotImplementedError("TODO (D7)：实现差速运动学积分更新。")
+import math
+
+
+
+def update_pose(pose:Pose, v, omega, dt = 0.1):
+    x_new = pose.x + v * math.cos(pose.theta) * dt
+    y_new = pose.y + v * math.sin(pose.theta) * dt
+    theta_new = normalize_angle(pose.theta + omega * dt)
+    return Pose(x_new, y_new, theta_new)
