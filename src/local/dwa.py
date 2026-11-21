@@ -13,11 +13,12 @@ import math
 from src.maps.grid_map import GridMap
 from src.common.types import Pose
 from src.control.kinematics import update_pose
+from scipy.ndimage import distance_transform_edt   # 顶部 import
 
 class DWAPlanner:
     def __init__(self, grid:GridMap, v_max = 1.0, omega_max = 1.5, a_max = 0.8, alpha_max = 2.0,
                  dt = 0.1, predict_time_s = 2.0, v_step = 0.05, omega_step = 0.1, 
-                 robot_radius_m =0.30):
+                 robot_radius_m =0.30, w_heading = 0.4, w_clearance = 0.4, w_velocity = 0.2):
         self.grid = grid
         self.v_max = v_max
         self.omega_max = omega_max
@@ -28,6 +29,11 @@ class DWAPlanner:
         self.v_step = v_step
         self.omega_step = omega_step
         self.robot_radius_m = robot_radius_m
+        self.w_heading = w_heading
+        self.w_clearance = w_clearance
+        self.w_velocity = w_velocity
+        self._static_dist = distance_transform_edt(grid.grid == 0) * grid.resolution
+        
 
     def plan(self, pose:Pose, v_current, omega_current, local_target:tuple[float,float], obstacles:list[tuple[float,float,float]] = ()) -> tuple[float,float,bool]:
         v_lo = max(0.0, v_current - self.a_max * self.dt)
@@ -69,19 +75,43 @@ class DWAPlanner:
             return (0.0, 0.0, True)
         
         else:
-            dis = math.inf
+            score = -1
             judge_v = False
             for i in range(0, len(path_list)):
                 if path_list[i][0] > 0:
                     judge_v = True
-                    if math.hypot(path_list[i][2][-1][0] - local_target[0], 
-                                  path_list[i][2][-1][1] - local_target[1]) < dis:
-                        dis = math.hypot(path_list[i][2][-1][0] - local_target[0], 
-                                  path_list[i][2][-1][1] - local_target[1])
+                    total, *_ = self._evaluate(path_list[i][2], path_list[i][0], local_target, obstacles, pose)
+                    if total > score:
+                        score = total
                         index = i
             if not judge_v:
                 return (0.0, 0.0, True)
             return (path_list[index][0], path_list[index][1], False)
+
+    def _evaluate(self, traj, v, target, obstacles, pose):
+          progress = math.hypot(target[0] - pose.x, target[1] - pose.y) \
+                     - math.hypot(target[0] - traj[-1][0], target[1] - traj[-1][1])
+          heading = max(0.0, min(1.0, progress / (self.v_max * self.predict_time_s)))
+
+          clearance = 1.0
+          for (x, y) in traj:
+              r, c = self.grid.world_to_grid(x, y)
+              static_clear = self._static_dist[r, c] - self.robot_radius_m
+              clearance = min(clearance, static_clear)
+              for (ox, oy, ob_r) in obstacles:
+                  dynamic_clear = math.hypot(x - ox, y - oy) - ob_r - 0.30
+                  clearance = min(clearance, dynamic_clear)
+          clearance = max(0.0, min(1.0, clearance))
+
+          velocity = v / self.v_max
+          score = self.w_heading * heading + self.w_clearance * clearance + self.w_velocity * velocity
+
+          return (score, heading, clearance, velocity)
+
+
+
+
+          
 
             
 

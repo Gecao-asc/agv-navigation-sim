@@ -24,6 +24,8 @@ from src.planner.jps import JPSPlanner
 from src.planner.smoother import smooth_path
 from src.maps.warehouse import GOAL, START, build_warehouse_map
 from pathlib import Path
+from src.local.dwa import DWAPlanner
+from check_d9 import target_ahead
 
 class Simulator:
     def __init__(self, *args, **kwargs):
@@ -36,20 +38,25 @@ def run_static(grid:GridMap, start, goal):
     dy = path[1][1] - path[0][1]
     theta0 = math.atan2(dy, dx)
     pose = Pose(path[0][0], path[0][1], theta0)
-    v = 0.0
+    v_current, omega_current = 0.0, 0.0  
+    dwa = DWAPlanner(grid)
     trajectory = [(pose.x, pose.y)]
     t = 0.0
+    dt = 0.1
     collided = False  
     while t < 120 and math.hypot(pose.x - goal.x, pose.y - goal.y) >= 0.30:
-        v, omega = pure_pursuit_control(pose, path, v)
-        pose = update_pose(pose, v, omega, dt = 0.1)
-        trajectory.append((pose.x, pose.y))
-        t += 0.1
+        v_pp, omega_pp = pure_pursuit_control(pose, path, v_current)   # PP 降级为记录
+        local_target = target_ahead(path, pose, 2.0)
+        v, omega, blocked = dwa.plan(pose, v_current, omega_current, local_target, [])
+        pose = update_pose(pose, v, omega, dt)                          
+        v_current, omega_current = v, omega
+        trajectory.append((pose.x, pose.y)) 
+        t += dt
         if not grid.is_free_world(pose.x, pose.y, inflated = True):
                 collided = True   # 记下：这趟是撞停的
                 break
-    traj_len = path_length(trajectory)   # 轨迹也是个点列，和路径同格式，直接喂
-    path_len = path_length(path)         # 喂给 PP 的那条平滑路径
+    traj_len = path_length(trajectory)   
+    path_len = path_length(path)       
     ratio = traj_len / path_len
     max_dev = 0.0
     for tp in trajectory:
