@@ -203,7 +203,7 @@ def replan_path(grid:GridMap, pose:Pose, goal, obstacles, planner = None):
 
 class Simulator:
     def __init__(self, grid, start, goal, pedestrians=None, planner=None,
-            dt=0.1, cooldown_s=1.0, max_replans=10):
+            dt=0.1, cooldown_s=1.0, max_replans=10, enable_replan = True):
         self.grid, self.start, self.goal = grid, start, goal
         self.pedestrians = list(pedestrians or [])
         self.planner = planner or JPSPlanner()
@@ -215,6 +215,9 @@ class Simulator:
         self._last_replan_t = -math.inf  # 上次尝试的时刻，成功失败都记
         self._blocked_streak = 0         # DWA 连续受阻周期数
         self._lateral_streak = 0         # 偏离连续超限周期数
+        self.enable_replan = enable_replan
+        self._traj_len = 0.0
+        self._init_path_len = 0.0
 
     def _set_state(self, t, new_state, reason):
         self.transitions.append((t, self.state, new_state, reason))
@@ -253,9 +256,12 @@ class Simulator:
                 "min_ped_distance_m": math.inf,
                 "blocked_total": 0,
                 "max_blocked_streak": 0,
+                "trajectory_length_m":self._traj_len,
+                "initial_path_length_m":self._init_path_len,
             }
         path, _ = smooth_path(self.grid, res.path)
         path = _densify_path(path)
+        self._init_path_len = path_length(path) 
         pose = Pose(path[0][0], path[0][1], math.atan2(path[1][1] - path[0][1], path[1][0] - path[0][0]))
         self._set_state(0.0, "TRACKING", "plan_ok")
         v, w = 0.0, 0.0
@@ -271,8 +277,8 @@ class Simulator:
                 p.update(self.dt, self.grid)
            
             obstacles = [p.circle() for p in self.pedestrians]
-            
-            reason = self._check_triggers(path, pose, obstacles)
+
+            reason = self._check_triggers(path, pose, obstacles) if self.enable_replan else None
             if reason is not None:
                 if self.replan_count >= self.max_replans:
                     self._set_state(t, "FAILED", "replan_exceeded")
@@ -289,6 +295,8 @@ class Simulator:
                                 "min_ped_distance_m": min_ped,
                                 "blocked_total": blocked_total,
                                 "max_blocked_streak": max_streak,
+                                "trajectory_length_m":self._traj_len,
+                                "initial_path_length_m":self._init_path_len,
                             }
                 if t - self._last_replan_t >= self.cooldown_s:
                     self._set_state(t, "REPLANNING", reason)
@@ -319,7 +327,9 @@ class Simulator:
 
             else:
                 self._blocked_streak = 0
+                old_x, old_y = pose.x, pose.y
                 pose = update_pose(pose, v, w, self.dt)
+                self._traj_len += math.hypot(pose.x - old_x, pose.y - old_y)
             
             max_dev = max(max_dev, lateral_error(pose, path))
 
@@ -338,6 +348,8 @@ class Simulator:
                     "min_ped_distance_m": min_ped,
                     "blocked_total": blocked_total,
                     "max_blocked_streak": max_streak,
+                    "trajectory_length_m":self._traj_len,
+                    "initial_path_length_m":self._init_path_len,
                 }
 
             for p in self.pedestrians:
@@ -360,6 +372,8 @@ class Simulator:
                                 "min_ped_distance_m": min_ped,
                                 "blocked_total": blocked_total,
                                 "max_blocked_streak": max_streak,
+                                "trajectory_length_m":self._traj_len,
+                                "initial_path_length_m":self._init_path_len,
                             }
 
             if math.hypot(pose.x - self.goal.x, pose.y - self.goal.y) < 0.30:
@@ -377,6 +391,8 @@ class Simulator:
                         "min_ped_distance_m": min_ped,
                         "blocked_total": blocked_total,
                         "max_blocked_streak": max_streak,
+                        "trajectory_length_m":self._traj_len,
+                        "initial_path_length_m":self._init_path_len,
                     }    
         
             t += self.dt
@@ -397,6 +413,8 @@ class Simulator:
                     "min_ped_distance_m": min_ped,
                     "blocked_total": blocked_total,
                     "max_blocked_streak": max_streak,
+                    "trajectory_length_m":self._traj_len,
+                    "initial_path_length_m":self._init_path_len,
                 }  
 
 if __name__ == "__main__":
