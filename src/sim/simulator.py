@@ -237,13 +237,19 @@ class Simulator:
             return "lateral_error"
         return None
 
-    def run(self, max_time_s = 120.0):
+    def run(self, max_time_s=120.0):
+        last = None
+        for frame in self.run_iter(max_time_s):
+            last = frame
+        return last
+
+    def run_iter(self, max_time_s = 120.0):
         t = 0.0
         self._set_state(0.0, "PLANNING", "start")
         res =self.planner.plan(self.grid, self.start, self.goal)
         if not res.success:
             self._set_state(0.0, "FAILED", "initial_plan_failed")
-            return {
+            yield {
                 "success": False,
                 "state": self.state,
                 "failure_reason": "initial_plan_failed",
@@ -259,6 +265,7 @@ class Simulator:
                 "trajectory_length_m":self._traj_len,
                 "initial_path_length_m":self._init_path_len,
             }
+            return
         path, _ = smooth_path(self.grid, res.path)
         path = _densify_path(path)
         self._init_path_len = path_length(path) 
@@ -270,7 +277,10 @@ class Simulator:
         max_streak = 0
         max_dev = 0
         min_ped = math.inf
+        traj = [(pose.x, pose.y)]
         dwa = DWAPlanner(self.grid) 
+        yield self._frame(t, steps, pose, v, w, path, traj)
+
 
         while t < max_time_s:
             for p in self.pedestrians:
@@ -282,7 +292,7 @@ class Simulator:
             if reason is not None:
                 if self.replan_count >= self.max_replans:
                     self._set_state(t, "FAILED", "replan_exceeded")
-                    return {
+                    yield {
                                 "success": False,
                                 "state": self.state,
                                 "failure_reason": "replan_exceeded",
@@ -298,6 +308,7 @@ class Simulator:
                                 "trajectory_length_m":self._traj_len,
                                 "initial_path_length_m":self._init_path_len,
                             }
+                    return
                 if t - self._last_replan_t >= self.cooldown_s:
                     self._set_state(t, "REPLANNING", reason)
                     self._last_replan_t = t
@@ -323,6 +334,7 @@ class Simulator:
                 v, w = 0.0, 0.0
                 t += self.dt
                 steps += 1
+                yield self._frame(t, steps, pose, v, w, path, traj)
                 continue
 
             else:
@@ -330,12 +342,13 @@ class Simulator:
                 old_x, old_y = pose.x, pose.y
                 pose = update_pose(pose, v, w, self.dt)
                 self._traj_len += math.hypot(pose.x - old_x, pose.y - old_y)
+                traj.append((pose.x, pose.y))
             
             max_dev = max(max_dev, lateral_error(pose, path))
 
             if not self.grid.is_free_world(pose.x, pose.y, inflated = True):
                 self._set_state(t, "FAILED", "collision_static")
-                return {
+                yield {
                     "success": False,
                     "state": self.state,
                     "failure_reason": "collision_static",
@@ -351,6 +364,7 @@ class Simulator:
                     "trajectory_length_m":self._traj_len,
                     "initial_path_length_m":self._init_path_len,
                 }
+                return
 
             for p in self.pedestrians:
                 px, py = p.position
@@ -359,7 +373,7 @@ class Simulator:
                     min_ped = d
                 if d < 0.55:
                     self._set_state(t, "FAILED", "collision_pedestrian")
-                    return  {
+                    yield  {
                                 "success": False,
                                 "state": self.state,
                                 "failure_reason": "collision_pedestrian",
@@ -375,10 +389,11 @@ class Simulator:
                                 "trajectory_length_m":self._traj_len,
                                 "initial_path_length_m":self._init_path_len,
                             }
+                    return
 
             if math.hypot(pose.x - self.goal.x, pose.y - self.goal.y) < 0.30:
                     self._set_state(t, "ARRIVED", "goal")
-                    return {
+                    yield {
                         "success": True,
                         "state": self.state,
                         "failure_reason": None,
@@ -394,13 +409,15 @@ class Simulator:
                         "trajectory_length_m":self._traj_len,
                         "initial_path_length_m":self._init_path_len,
                     }    
+                    return
         
             t += self.dt
             steps += 1
+            yield self._frame(t, steps, pose, v, w, path, traj)
 
 
         self._set_state(t, "FAILED", "timeout")
-        return {
+        yield {
                     "success": False,
                     "state": self.state,
                     "failure_reason": "timeout",
@@ -416,6 +433,16 @@ class Simulator:
                     "trajectory_length_m":self._traj_len,
                     "initial_path_length_m":self._init_path_len,
                 }  
+
+    def _frame(self, t, steps, pose, v, w, path, traj):
+        return {
+            "kind": "step", "t": t, "steps": steps, "pose": pose, "v": v, "w": w,
+            "state": self.state, "path": path, "trajectory": traj,
+            "pedestrians": [(p.x, p.y, p.radius, p.vx, p.vy) for p in self.pedestrians],
+            "goal": (self.goal.x, self.goal.y),
+            "replan_count": self.replan_count,
+            "planner_name": self.planner.__class__.__name__.replace("Planner", "").lower(),
+        }
 
 if __name__ == "__main__":
     grid = build_warehouse_map()
